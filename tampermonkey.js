@@ -1,84 +1,134 @@
 // ==UserScript==
-// @name         Youtube Anti-Adblock Killer
+// @name         Youtube Anti-Adblock Killer (Optimized)
 // @namespace    https://anda.ninja/
-// @version      1.0.4
-// @description  Remove the anti-adblocker popup on Youtube
-// @author       Axel Andaroth
+// @version      1.1.0
+// @description  Remove the anti-adblocker popup on Youtube with MutationObserver for better performance
+// @author       Axel Andaroth & Gemini
 // @match        https://www.youtube.com/*
-// @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAC1JREFUWEft0EERAAAAAUH6lxbDZxU4s815PffjAAECBAgQIECAAAECBAgQIDAaPwAh6O5R/QAAAABJRU5ErkJggg==
+// @icon         https://www.google.com/s2/favicons?sz=64&domain=youtube.com
 // @grant        none
+// @run-at       document-start
 // ==/UserScript==
 
 (function() {
     'use strict';
-    console.log('Youtube Anti-Adblock Killer by Axel Andaroth')
-    let video = document.querySelector('video') // find the video player in page
-    let overlay, closeBtn, noRenderer, playerContainerOuter = null // DOM
-    let skipBtn = null;
 
-    const forcePlay = () => {
-        if (!video) video = document.querySelector('video') // find the video player in page
-        video.play() // force play
-    }
+    const CONFIG = {
+        LOG_PREFIX: '[YT Anti-Adblock Killer]',
+        KEYWORDS: [
+            "bloqueur de publicité", "autoriser youtube ads",
+            "blockers are not allowed", "blockers violate", "allow youtube ads",
+            "ad blocker", "adblock", "publicité", "werbeblocker", "adblocker"
+        ],
+        SELECTORS: {
+            PLAYER_ERROR: 'yt-playability-error-supported-renderers',
+            DIALOG: 'tp-yt-paper-dialog',
+            OVERLAY: 'tp-yt-iron-overlay-backdrop',
+            SKIP_BUTTON: '.ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-skip-ad-button',
+            ENFORCEMENT_MESSAGE: 'ytd-enforcement-message-view-model'
+        }
+    };
 
-    const forceSkipAdScreen = () => {
-        if (!skipBtn) skipBtn = document.querySelector('button.ytp-ad-skip-button-modern');
-        if (skipBtn) skipBtn.click() // auto skip temp ad screen
-    }
+    console.log(`${CONFIG.LOG_PREFIX} Initializing...`);
 
-    const domAlertTester = (dom) => (
-        !! dom.innerHTML.toLowerCase().includes("bloqueur de publicité")
-        || !!dom.innerHTML.toLowerCase().includes("autoriser youtube ads")
-        || !!dom.innerHTML.toLowerCase().includes("blockers are not allowed")
-        || !!dom.innerHTML.toLowerCase().includes("blockers violate")
-        || !!dom.innerHTML.toLowerCase().includes("allow youtube ads")
-    )
+    const isAntiAdblockElement = (el) => {
+        const text = el.innerText?.toLowerCase() || "";
+        const html = el.innerHTML?.toLowerCase() || "";
+        return CONFIG.KEYWORDS.some(keyword => text.includes(keyword) || html.includes(keyword));
+    };
 
-    const deleteNoRenderer = () => {
-        if (!playerContainerOuter) playerContainerOuter = document.querySelector('div#player-container-outer') // find outer player
-        else playerContainerOuter.style.visibility = "initial" // force visible player
+    const handleVideoPlayback = () => {
+        const video = document.querySelector('video');
+        if (video && video.paused) {
+            video.play().catch(() => {
+                // Ignore errors if interaction is needed
+            });
+        }
+    };
 
-        if (!noRenderer) {
-            const noRenderers = document.querySelectorAll('yt-playability-error-supported-renderers') // find player warning
-            if (Array.from(noRenderers).length) console.log('noRenderers opened:',noRenderers)
-            noRenderer = Array.from(noRenderers).find((nr) => domAlertTester(nr)) // find matching error
-            if (!!noRenderer) {
-                noRenderer.style.display = "none" // hide player warning
-                noRenderer.remove() // kill (^:
-                forcePlay() // play after kill
+    const skipAds = () => {
+        const skipBtn = document.querySelector(CONFIG.SELECTORS.SKIP_BUTTON);
+        if (skipBtn) {
+            console.log(`${CONFIG.LOG_PREFIX} Ad skip detected, clicking...`);
+            skipBtn.click();
+        }
+    };
+
+    const cleanupUI = () => {
+        // Handle enforcement messages (new YT format)
+        const enforcement = document.querySelector(CONFIG.SELECTORS.ENFORCEMENT_MESSAGE);
+        if (enforcement) {
+            console.log(`${CONFIG.LOG_PREFIX} Removing enforcement message`);
+            enforcement.remove();
+            handleVideoPlayback();
+        }
+
+        // Handle error renderers (the one that replaces the player)
+        const errorRenderers = document.querySelectorAll(CONFIG.SELECTORS.PLAYER_ERROR);
+        errorRenderers.forEach(el => {
+            if (isAntiAdblockElement(el)) {
+                console.log(`${CONFIG.LOG_PREFIX} Removing player error renderer`);
+                el.remove();
+                
+                // Ensure player container is visible
+                const playerOuter = document.querySelector('#player-container-outer');
+                if (playerOuter) playerOuter.style.visibility = "initial";
+                
+                handleVideoPlayback();
+            }
+        });
+
+        // Handle dialog popups
+        const dialogs = document.querySelectorAll(CONFIG.SELECTORS.DIALOG);
+        dialogs.forEach(dialog => {
+            if (isAntiAdblockElement(dialog)) {
+                console.log(`${CONFIG.LOG_PREFIX} Hiding anti-adblock dialog`);
+                dialog.style.display = "none";
+                dialog.remove(); // More aggressive removal
+
+                // Close the overlay backdrop
+                const overlay = document.querySelector(CONFIG.SELECTORS.OVERLAY);
+                if (overlay) overlay.style.display = "none";
+                
+                handleVideoPlayback();
+            }
+        });
+    };
+
+    // Main observer logic
+    const observer = new MutationObserver((mutations) => {
+        let shouldCleanup = false;
+        for (const mutation of mutations) {
+            if (mutation.addedNodes.length > 0) {
+                shouldCleanup = true;
+                break;
             }
         }
-    }
 
-    const deleteOldDialog = () => {
-        const dialogs = document.querySelectorAll('tp-yt-paper-dialog') || [] // find all dialogs
-        if (Array.from(dialogs).length) console.log('dialogs opened:',dialogs)
-        // find the anti-adblock one, use the expression you like:
-        const antiAdBlockDialog = Array.from(dialogs).find((dialog) => domAlertTester(dialog)) // endof find
-        if (!!antiAdBlockDialog) { // there is an anti-adblock dialog
-            antiAdBlockDialog.style.display = "none" // hide the popup
-            if (!overlay) overlay = document.querySelector('tp-yt-iron-overlay-backdrop') // get overlay
-            else overlay.style.display = "none" // hide overlay
-            forcePlay()
-            if (!closeBtn) closeBtn = antiAdBlockDialog.querySelector('div.yt-spec-touch-feedback-shape__fill') // find close button
-            else {
-                closeBtn.click() // press the close button to prevent popup come back
-                antiAdBlockDialog.remove()
-                forcePlay()
-            }
-        } // endof adblock dialog
-    }
+        if (shouldCleanup) {
+            cleanupUI();
+            skipAds();
+        }
+    });
 
-    const interval = setInterval(() => { // init a lazy repeat (^:
-        forceSkipAdScreen()
-        deleteNoRenderer()
-        deleteOldDialog()
-    },1000) // endof interval
+    // Start observing as soon as possible
+    const startObserving = () => {
+        const target = document.body || document.documentElement;
+        if (target) {
+            observer.observe(target, { childList: true, subtree: true });
+            console.log(`${CONFIG.LOG_PREFIX} Observer started.`);
+        } else {
+            setTimeout(startObserving, 100);
+        }
+    };
+
+    // Initial run
+    startObserving();
+    
+    // Safety interval (fallback for specific edge cases where observer might miss a state change)
+    setInterval(() => {
+        skipAds();
+        handleVideoPlayback();
+    }, 2000);
 
 })();
-
-/* COMMUNICATION
-We don't want to pay a Premium because
-we will still see sponsored contents because
-YT doesn't compensate their creators sufficiently
-THANK YOU */
